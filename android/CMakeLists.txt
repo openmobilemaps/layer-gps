@@ -23,13 +23,7 @@ file(GLOB_RECURSE cpp_SRC
         "../shared/src/*.hpp"
         "src/main/cpp/*.h"
         "src/main/cpp/*.cpp"
-        "../external/djinni/support-lib/cpp/*.h"
-        "../external/djinni/support-lib/cpp/*.hpp"
-        "../external/djinni/support-lib/cpp/*.cpp"
-        "../external/djinni/support-lib/jni/*.h"
-        "../external/djinni/support-lib/jni/*.hpp"
-        "../external/djinni/support-lib/jni/*.cpp"
-        )
+)
 
 add_library( # Sets the name of the library.
         layergps
@@ -39,15 +33,22 @@ add_library( # Sets the name of the library.
 
         ${cpp_SRC})
 
-include_directories(../external/djinni/support-lib/)
-include_directories(../external/djinni/support-lib/cpp)
-include_directories(../external/djinni/support-lib/jni)
-include_directories(../bridging/android/jni)
-include_directories(../bridging/android/jni/gps)
-include_directories(../shared/src)
-include_directories(../shared/src/gps)
-include_directories(../shared/public)
-include_directories(src/main/cpp)
+target_compile_features(layergps PRIVATE cxx_std_23)
+
+target_include_directories(layergps SYSTEM PRIVATE
+        ../external/djinni/support-lib/
+        ../external/djinni/support-lib/cpp
+        ../external/djinni/support-lib/jni
+)
+
+target_include_directories(layergps PRIVATE
+        include_directories (../bridging/android/jni)
+        include_directories (../bridging/android/jni/gps)
+        include_directories (../shared/src)
+        include_directories (../shared/src/gps)
+        include_directories (../shared/public)
+        include_directories (src/main/cpp)
+)
 
 find_package(mapscore REQUIRED CONFIG)
 

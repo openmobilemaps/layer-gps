@@ -1,5 +1,12 @@
 # Changelog for Open Mobile Maps
 
+## Version 5.0.0
+- Update and adjust to [mapscore 5.0.0](https://github.com/openmobilemaps/maps-core/releases/tag/5.0.0)
+- Update to Kotlin 2.4.21, NDK 30 and C++23
+- Support for macOS builds of the Swift package
+- Fixed the accuracy circle size and the icon scaling on non-meter-based coordinate systems
+- Fixed the initial follow zoom and improved the heading updates
+
 ## Version 4.0.0
 - Update and adjust to [mapscore 4.0.0](https://github.com/openmobilemaps/maps-core/releases/tag/4.0.0)
 - Update to AGP 9.21 and Kotlin 2.4.0

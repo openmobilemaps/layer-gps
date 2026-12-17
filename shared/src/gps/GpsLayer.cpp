@@ -9,6 +9,7 @@
  */
 
 #include <map>
+#include <cmath>
 #include "GpsLayer.h"
 #include "MapInterface.h"
 #include "MapConfig.h"
@@ -73,7 +74,10 @@ void GpsLayer::setModeWithRotationReset(GpsMode mode, bool resetRotation) {
             rotationModeEnabled = true;
             if (positionValid && position) {
                 updatePosition(*position, horizontalAccuracyMapUnits, isInitialFollow);
-                updateHeading(angleHeading);
+                auto camera = mapInterface ? mapInterface->getCamera() : nullptr;
+                if (camera && headingValid) {
+                    camera->setRotation(angleHeading, true);
+                }
             }
             break;
         }
@@ -112,6 +116,7 @@ void GpsLayer::updatePosition(const Coord &position, double horizontalAccuracyM,
         positionValid = false;
         return;
     }
+    const bool isFirstValidPosition = !positionValid;
     positionValid = true;
 
     Coord newPosition = mapInterface->getCoordinateConverterHelper()->convert(
@@ -123,7 +128,7 @@ void GpsLayer::updatePosition(const Coord &position, double horizontalAccuracyM,
     if (mode == GpsMode::FOLLOW || mode == GpsMode::FOLLOW_AND_TURN) {
         bool animated = position.systemIdentifier != CoordinateSystemIdentifiers::RENDERSYSTEM();
 
-        if (isInitialFollow && followInitializeZoom) {
+        if ((isInitialFollow || isFirstValidPosition) && followInitializeZoom) {
             camera->moveToCenterPositionZoom(newPosition, *followInitializeZoom, animated);
         } else {
             camera->moveToCenterPosition(newPosition, animated);
@@ -131,10 +136,11 @@ void GpsLayer::updatePosition(const Coord &position, double horizontalAccuracyM,
     }
 
     this->position = newPosition;
-    if (this->horizontalAccuracyMapUnits != horizontalAccuracyM) {
+    const double newHorizontalAccuracyMapUnits = horizontalAccuracyM * mapInterface->getMapConfig().mapCoordinateSystem.unitToScreenMeterFactor;
+    if (this->horizontalAccuracyMapUnits != newHorizontalAccuracyMapUnits) {
         accuracyChanged.clear();
     }
-    this->horizontalAccuracyMapUnits = horizontalAccuracyM * mapInterface->getMapConfig().mapCoordinateSystem.unitToScreenMeterFactor;
+    this->horizontalAccuracyMapUnits = newHorizontalAccuracyMapUnits;
 
 
     // only invalidate if the position is visible
@@ -149,6 +155,8 @@ void GpsLayer::updateHeading(float angleHeading) {
     auto lockSelfPtr = shared_from_this();
     if (!lockSelfPtr) return;
 
+    std::lock_guard<std::recursive_mutex> lock(animationMutex);
+
     headingValid = true;
     double currentAngle = fmod(this->angleHeading, 360.0);
     double newAngle = -angleHeading;
@@ -162,26 +170,31 @@ void GpsLayer::updateHeading(float angleHeading) {
     auto mapInterface = lockSelfPtr->mapInterface;
     auto camera = mapInterface ? mapInterface->getCamera() : nullptr;
     if (!camera) {
+        if (headingAnimation) headingAnimation->cancel();
+        headingAnimation.reset();
+        this->angleHeading = fmod(newAngle + 360.0f, 360.0f);
+        return;
+    }
+
+    const bool hasValidPosition = position && positionValid;
+    const bool headingControlsCamera = mode == GpsMode::FOLLOW_AND_TURN && hasValidPosition;
+    const bool drawsHeading = headingObject && headingEnabled && drawHeadingObjectEnabled;
+    const bool drawsRotatingPoint = centerObject && drawCenterObjectEnabled && !pointRotationInvariantEnabled;
+    if (!headingControlsCamera &&
+            (isHidden || !drawLocation || !hasValidPosition || (!drawsHeading && !drawsRotatingPoint)
+                    || !coordsutil::checkRectContainsCoord(camera->getVisibleRect(), *position, mapInterface->getCoordinateConverterHelper()))) {
+        if (headingAnimation) headingAnimation->cancel();
+        headingAnimation.reset();
         this->angleHeading = fmod(newAngle + 360.0f, 360.0f);
         return;
     }
 
     //do not constantly render frames for small heading adjustments
-    auto const diff = std::abs(currentAngle - newAngle);
-    if (diff < 0.2) { return; }
-
-    std::lock_guard<std::recursive_mutex> lock(animationMutex);
-
-    // do not bother animating the hading movement if the position is offscreen
-    if (mode != GpsMode::FOLLOW_AND_TURN &&
-        mapInterface &&
-        this->position && positionValid &&
-        !coordsutil::checkRectContainsCoord(camera->getVisibleRect(), *this->position, mapInterface->getCoordinateConverterHelper())) {
-
-        this->angleHeading = fmod(newAngle + 360.0f, 360.0f);
-        return;
-    }
-
+    const double targetAngle = headingAnimation && !headingAnimation->isFinished()
+            ? std::static_pointer_cast<DoubleAnimation>(headingAnimation)->endValue
+            : currentAngle;
+    auto const diff = std::abs(std::remainder(newAngle - targetAngle, 360.0));
+    if (diff < 0.2) {return;}
 
     if (headingAnimation) headingAnimation->cancel();
     headingAnimation = std::make_shared<DoubleAnimation>(DEFAULT_ANIM_LENGTH,
@@ -433,12 +446,16 @@ void GpsLayer::resume() {
 }
 
 void GpsLayer::hide() {
-    isHidden = true;
+    if (isHidden.exchange(true)) {
+        return;
+    }
     if (mapInterface) mapInterface->invalidate();
 }
 
 void GpsLayer::show() {
-    isHidden = false;
+    if (!isHidden.exchange(false)) {
+        return;
+    }
     if (mapInterface) mapInterface->invalidate();
 }
 
@@ -586,7 +603,7 @@ void GpsLayer::setupLayerObjects() {
     }
     
     // Accuracy
-    accuracyObject = std::make_shared<Circle2dLayerObject>(mapInterface);
+    accuracyObject = std::make_shared<Circle2dLayerObject>(mapInterface, SizeType::MAP_UNIT);
 #if DEBUG
     accuracyObject->getGraphicsObject()->setDebugLabel("GpsLayer_accuracyObject");
 #endif
@@ -707,7 +724,14 @@ std::vector<float> GpsLayer::computeModelMatrix(bool scaleInvariant, double obje
         Matrix::scaleM(newMatrix, 0.0, scaleFactor, scaleFactor, scaleFactor);
 
     } else {
-        double scaleFactor = scaleInvariant ? camera->mapUnitsFromPixels(1.0) * objectScaling : objectScaling;
+        // The quad coordinates are scaled by the map system's unitToMeterFactor (see getQuadCoord),
+        // which the scale-invariant factor needs to cancel out again - as in the 3d case above.
+        // Otherwise the point/heading objects are rendered a factor of ~110'000 too small on maps
+        // with a non-meter-based system (e.g. EPSG4326) and are effectively invisible.
+        double scaleFactor = scaleInvariant
+                             ? objectScaling * camera->mapUnitsFromPixels(1.0) / CoordinateSystemIdentifiers::unitToMeterFactor(
+                        mapInterface->getMapConfig().mapCoordinateSystem.identifier)
+                             : objectScaling;
         Matrix::scaleM(newMatrix, 0.0, scaleFactor, scaleFactor, 1.0);
 
         if (rotationInvariant) {

@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <atomic>
 #include "SimpleLayerInterface.h"
 #include "GpsLayerInterface.h"
 #include "GpsLayerCallbackInterface.h"
