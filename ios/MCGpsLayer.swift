@@ -8,11 +8,15 @@
  *  SPDX-License-Identifier: MPL-2.0
  */
 
+import Combine
 import Foundation
 @_exported import LayerGpsSharedModule
 import MapCore
 import SwiftUI
-import UIKit
+
+#if canImport(UIKit)
+    import UIKit
+#endif
 
 public class MCGpsLayer: NSObject, @unchecked Sendable {
     open private(set) var nativeLayer: MCGpsLayerInterface!
@@ -69,15 +73,25 @@ extension MCGpsLayer: MapLayer, ObservableObject {}
 public extension MCGpsStyleInfoInterface {
     static var defaultStyle: MCGpsStyleInfoInterface {
 
-        guard let pointImage = UIImage(resource: .icGpsPoint).cgImage,
-            let pointTexture = try? TextureHolder(pointImage),
-            let headingImage = UIImage(resource: .icGpsDirection).cgImage,
-            let headingTexture = try? TextureHolder(headingImage)
-        else {
-            fatalError("gps style assets not found")
-        }
+        #if canImport(UIKit)
+            guard let pointImage = UIImage(resource: .icGpsPoint).cgImage,
+                let pointTexture = try? TextureHolder(pointImage),
+                let headingImage = UIImage(resource: .icGpsDirection).cgImage,
+                let headingTexture = try? TextureHolder(headingImage)
+            else {
+                fatalError("gps style assets not found")
+            }
+        #else
+            guard let pointURL = Bundle.module.url(forResource: "ic_gps_point", withExtension: "png"),
+                let headingURL = Bundle.module.url(forResource: "ic_gps_direction", withExtension: "png"),
+                let pointTexture = try? TextureHolder(pointURL),
+                let headingTexture = try? TextureHolder(headingURL)
+            else {
+                fatalError("gps style assets not found")
+            }
+        #endif
 
-        guard let style = MCGpsStyleInfoInterface.create(pointTexture, headingTexture: headingTexture, courseTexture: nil, accuracyColor: UIColor(red: 112 / 255, green: 173 / 255, blue: 204 / 255, alpha: 0.2).mapCoreColor) else {
+        guard let style = MCGpsStyleInfoInterface.create(pointTexture, headingTexture: headingTexture, courseTexture: nil, accuracyColor: MCColor(r: 112.0 / 255, g: 173.0 / 255, b: 204.0 / 255, a: 0.2)) else {
             fatalError("style not creatable")
         }
 

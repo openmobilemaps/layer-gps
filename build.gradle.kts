@@ -21,7 +21,25 @@ fun moduleProperty(name: String): Provider<String> =
 	)
 
 group = moduleProperty("GROUP").get()
-version = moduleProperty("VERSION_NAME").get()
+version = moduleProperty("VERSION_NAME").getOrElse("unspecified")
+
+val disableIosTargetsDuringIdeSync =
+	providers.gradleProperty("kmp.disableIosTargetsDuringIdeSync")
+		.map(String::toBoolean)
+		.getOrElse(false)
+val isIdeSync = System.getProperty("idea.sync.active")?.toBoolean() == true
+val enableIosTargets = providers.gradleProperty("kmp.enableIosTargets")
+	.map(String::toBoolean)
+	.getOrElse(!(disableIosTargetsDuringIdeSync && isIdeSync))
+
+val useRemoteSwiftPackages = providers.gradleProperty("useRemoteSwiftPackages")
+	.map(String::toBoolean)
+	.getOrElse(false)
+
+val iosBinaryPackage = providers.gradleProperty("omm.ios.binaryPackage")
+	.map { rootProject.layout.projectDirectory.dir(it) }
+	.orNull
+val iosBinaryVersion = providers.gradleProperty("omm.ios.binaryVersion").orNull
 
 publishing {
 	repositories {
@@ -68,8 +86,10 @@ kotlin {
 		}
 	}
 
-	iosArm64()
-	iosSimulatorArm64()
+	if (enableIosTargets) {
+		iosArm64()
+		iosSimulatorArm64()
+	}
 
 	sourceSets {
 		all {
@@ -95,9 +115,11 @@ kotlin {
 			}
 		}
 
-		iosMain {
-			kotlin.srcDir("bridging/kmp/iosMain/kotlin")
-			kotlin.srcDir("kmp/iosMain/kotlin")
+		if (enableIosTargets) {
+			iosMain {
+				kotlin.srcDir("bridging/kmp/iosMain/kotlin")
+				kotlin.srcDir("kmp/iosMain/kotlin")
+			}
 		}
 	}
 
@@ -106,13 +128,31 @@ kotlin {
 	}
 
 
-	swiftPMDependencies {
-		discoverClangModulesImplicitly.set(false)
+	if (enableIosTargets) {
+		swiftPMDependencies {
+			discoverClangModulesImplicitly.set(false)
 
-		localSwiftPackage(
-			directory = project.layout.projectDirectory,
-			products = listOf("LayerGps", "LayerGpsSharedModule"),
-			importedClangModules = listOf("LayerGps", "LayerGpsSharedModule"),
-		)
+			if (iosBinaryVersion != null && iosBinaryPackage == null) {
+				swiftPackage(
+					url = url("ssh://git@github.com/UbiqueInnovation/openmobilemaps-ios-binary.git"),
+					version = exact(iosBinaryVersion),
+					products = listOf(product("LayerGps"), product("LayerGpsSharedModule")),
+					importedClangModules = listOf("LayerGps", "LayerGpsSharedModule"),
+				)
+			} else if (useRemoteSwiftPackages && iosBinaryPackage == null) {
+				swiftPackage(
+					url = url("https://github.com/UbiqueInnovation/openmobilemaps.git"),
+					version = exact(project.version.toString()),
+					products = listOf(product("LayerGps"), product("LayerGpsSharedModule")),
+					importedClangModules = listOf("LayerGps", "LayerGpsSharedModule"),
+				)
+			} else {
+				localSwiftPackage(
+					directory = iosBinaryPackage ?: project.layout.projectDirectory,
+					products = listOf("LayerGps", "LayerGpsSharedModule"),
+					importedClangModules = listOf("LayerGps", "LayerGpsSharedModule"),
+				)
+			}
+		}
 	}
 }

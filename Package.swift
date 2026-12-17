@@ -6,7 +6,7 @@ let package = Package(
     name: "LayerGps",
     platforms: [
         .iOS(.v14),
-        .macOS(.v10_14),
+        .macOS(.v12),
     ],
     products: [
         .library(
@@ -23,7 +23,7 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/openmobilemaps/maps-core", .upToNextMajor(from: "4.0.0")),
+        .package(url: "https://github.com/openmobilemaps/maps-core", .upToNextMajor(from: "5.0.0")),
         .package(url: "https://github.com/UbiqueInnovation/ubkit-ios", .upToNextMajor(from: "2.0.0")),
     ],
     targets: [
@@ -31,13 +31,16 @@ let package = Package(
             name: "LayerGps",
             dependencies: [
                 .product(name: "MapCore", package: "maps-core"),
-                .product(name: "UBLocation", package: "ubkit-ios"),
+                .product(name: "UBLocation", package: "ubkit-ios", condition: .when(platforms: [.iOS, .macCatalyst])),
                 "LayerGpsSharedModule",
             ],
             path: "ios",
             exclude: ["README.md"],
             resources: [
-                .process("Resources/Assets.xcassets")
+                .process("Resources/Assets.xcassets"),
+                // Raw images also work with swift build, which does not compile asset catalogs.
+                .copy("Resources/Assets.xcassets/ic_gps_point.imageset/ic_gps_point.png"),
+                .copy("Resources/Assets.xcassets/ic_gps_direction.imageset/ic_gps_direction.png"),
             ]
         ),
         .target(
@@ -66,5 +69,5 @@ let package = Package(
             ]
         ),
     ],
-    cxxLanguageStandard: .cxx17
+    cxxLanguageStandard: .cxx2b
 )
